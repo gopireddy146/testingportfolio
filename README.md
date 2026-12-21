@@ -261,9 +261,12 @@ Three tools use Google's Gemini through **Firebase AI Logic** (Gemini Developer 
 
 1. [Firebase console](https://console.firebase.google.com/) → project **qaportfolio-ef957** → search **AI Logic** → **Get started**.
 2. Choose **Gemini Developer API** → **Enable** / **Continue**, and pick the existing web app (no new config to paste).
-3. Recommended later: **App Check** with reCAPTCHA so only this site can use the AI quota.
+3. **App Check** (required: since November 2026 Firebase AI Logic refuses requests without it, with error 401 "Firebase App Check token is invalid"):
+   - Google Cloud console, project **qaportfolio-ef957** → search **reCAPTCHA** → enable the API if asked → **Create key**: platform **Web**, domain `gopireddy146.github.io` (never `localhost`), leave **Use checkbox challenge** off → copy the key ID.
+   - Firebase console → **Security → App Check → Apps** → the qaportfolio web app → **reCAPTCHA Enterprise** → paste the key → **Save**. Spark plan: no billing needed.
+   - Put the key in `RECAPTCHA_KEY` in `js/firebase-config.js` (it is public on purpose). `js/ai.js` then starts App Check with `ReCaptchaEnterpriseProvider` before any AI call; on `localhost` it stays off.
 
-Until it is on, the tools say "The AI helper isn't switched on yet. Please try again later." Other messages cover the free limit, no internet, and a blocked answer.
+Until it is on, the tools say "The AI helper isn't switched on yet. Please try again later." Other messages cover App Check not set up (401), the free limit, a busy model (5xx, the next model is tried), no internet, and a blocked answer; codes are shown in brackets, e.g. (Error 401).
 
 `js/ai.js` tries models in order (`gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-flash-latest`, `gemini-2.5-flash`), skips one this project can't use, and remembers the one that worked for the session. Answers are JSON that follows a schema, so the pages never have to guess at free text. A long study plan is made in steps (first the phases, then the days of each phase) so it never comes back cut short.
 

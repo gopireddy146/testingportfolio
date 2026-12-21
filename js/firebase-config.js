@@ -8,3 +8,7 @@ export const FIREBASE_CONFIG = {
   messagingSenderId: '634436500177',
   appId: '1:634436500177:web:5c5d0a1081fd6e286563f0',
 };
+
+/* App Check: the reCAPTCHA Enterprise site key for this site (public on purpose). Firebase AI Logic answers only
+   requests that carry an App Check token, so the AI helpers need this key. Empty = App Check is off. */
+export const RECAPTCHA_KEY = '';

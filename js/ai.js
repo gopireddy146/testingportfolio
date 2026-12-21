@@ -11,11 +11,17 @@
    Switch it on once in the Firebase console: AI Logic → Get started →
    Gemini Developer API. Until then every call says the helper is off.
    ============================================================ */
-import { initializeApp, getAI, getGenerativeModel, GoogleAIBackend, Schema, AIErrorCode } from '../lib/firebase-ai.js';
-import { FIREBASE_CONFIG } from './firebase-config.js';
+import { initializeApp, getAI, getGenerativeModel, GoogleAIBackend, Schema, AIErrorCode, initializeAppCheck, ReCaptchaEnterpriseProvider } from '../lib/firebase-ai.js';
+import { FIREBASE_CONFIG, RECAPTCHA_KEY } from './firebase-config.js';
 
 const MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-2.5-flash'];
 const app = initializeApp(FIREBASE_CONFIG, 'qa-ai');
+// App Check proves the request comes from this site (Firebase AI Logic refuses requests without it).
+// Not on this computer's own test server: reCAPTCHA keys never include localhost.
+if (RECAPTCHA_KEY && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+  try { initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(RECAPTCHA_KEY), isTokenAutoRefreshEnabled: true }); }
+  catch (e) { console.warn('App Check did not start', e); }
+}
 const ai = getAI(app, { backend: new GoogleAIBackend() });
 
 export { Schema };
@@ -26,20 +32,26 @@ export class AIHelperError extends Error {
 const statusOf = e => e?.customErrorData?.status || Number((String(e?.message).match(/\[(\d{3})\b/) || [])[1]) || 0;
 const text = e => `${e?.message || ''} ${JSON.stringify(e?.customErrorData?.errorDetails || '')}`;
 const modelMissing = e => statusOf(e) === 404 || /not found for API version|is not found|model .* not (found|supported)|unsupported model/i.test(text(e));
+const busy = e => statusOf(e) >= 500 || /UNAVAILABLE|overloaded|INTERNAL|DEADLINE_EXCEEDED/i.test(text(e));
 const friendly = e => {
   if (e instanceof AIHelperError) return e;
   const s = statusOf(e), t = text(e);
+  const tail = s ? ` (Error ${s})` : '';
   if (e?.code === AIErrorCode.API_NOT_ENABLED || /API_NOT_ENABLED|SERVICE_DISABLED|has not been used in project|is disabled/i.test(t))
     return new AIHelperError('The AI helper isn’t switched on yet. Please try again later.', 'off');
   if (s === 429 || /RESOURCE_EXHAUSTED|quota/i.test(t))
     return new AIHelperError('The AI helper has used its free limit for now. Try again in a few minutes.', 'limit');
+  if (s === 401 || /App Check/i.test(t))
+    return new AIHelperError(`The AI helper isn’t allowed to answer from this site yet: the site check (App Check) isn’t set up. Please try again later.${tail}`, 'appcheck');
   if (s === 403 || /PERMISSION_DENIED|API key/i.test(t))
-    return new AIHelperError('The AI helper isn’t allowed to answer from this site yet. Please try again later.', 'denied');
+    return new AIHelperError(`The AI helper isn’t allowed to answer from this site yet. Please try again later.${tail}`, 'denied');
+  if (busy(e))
+    return new AIHelperError(`The AI helper is busy right now. Try again in a minute.${tail}`, 'busy');
   if (/SAFETY|blocked/i.test(t))
     return new AIHelperError('The AI couldn’t answer that. Change a few words and try again.', 'blocked');
-  if (e?.code === AIErrorCode.FETCH_ERROR || e instanceof TypeError || /Failed to fetch|NetworkError|network/i.test(t))
+  if (!s && (e instanceof TypeError || /Failed to fetch|NetworkError|network|Load failed/i.test(t)))
     return new AIHelperError('Couldn’t reach the AI helper. Check your internet connection and try again.', 'offline');
-  return new AIHelperError('The AI helper couldn’t answer just now. Try again.', 'error');
+  return new AIHelperError(`The AI helper couldn’t answer just now. Try again.${tail}`, 'error');
 };
 
 let workingModel = null;
@@ -67,7 +79,7 @@ export async function askJSON(task, prompt, schema, opts = {}) {
       } catch (e) {
         last = e;
         if (e instanceof SyntaxError) continue;           // half an answer: ask once more
-        if (modelMissing(e)) break;                       // this model isn't available here: try the next one
+        if (modelMissing(e) || busy(e)) break;            // not available here, or busy: try the next model
         throw friendly(e);
       }
     }
@@ -93,7 +105,7 @@ export async function askText(task, turns, opts = {}) {
       return out;
     } catch (e) {
       last = e;
-      if (modelMissing(e)) continue;
+      if (modelMissing(e) || busy(e)) continue;
       throw friendly(e);
     }
   }
